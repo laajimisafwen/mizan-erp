@@ -397,3 +397,10 @@ export type Document = typeof documents.$inferSelect;
 export type DocumentLine = typeof documentLines.$inferSelect;
 export type Employee = typeof employees.$inferSelect;
 export type Project = typeof projects.$inferSelect;
+
+/** Paramètres techniques de l'instance (ex. secret de signature des sessions généré au 1er démarrage). */
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  createdAt: createdAt(),
+});

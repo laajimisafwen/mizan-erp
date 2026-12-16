@@ -100,7 +100,7 @@ Scénarios couverts : barème IRPP et taux effectifs, cas de référence PwC (2 
 1. **Neon** : créer un projet PostgreSQL (région Europe) → copier la chaîne de connexion.
 2. **Vercel** : importer le dépôt GitHub, ajouter les variables :
    - `DATABASE_URL` = chaîne Neon (`postgresql://…?sslmode=require`)
-   - `AUTH_SECRET` = chaîne aléatoire de 32+ caractères (`openssl rand -base64 48`)
+   - `AUTH_SECRET` (optionnel) : sinon un secret aléatoire est généré au premier démarrage et stocké en base
    - `SEED_DEMO` = `false` pour ne pas créer le compte de démo (optionnel)
 3. Le build (`vercel-build`) applique les migrations puis construit l'application.
 
