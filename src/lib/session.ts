@@ -1,10 +1,11 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { appSettings } from "@/db/schema";
+import { appSettings, users } from "@/db/schema";
 import type { Ctx, Role } from "@/server/core";
 
 const COOKIE = "mizan_session";
@@ -56,12 +57,14 @@ export async function destroySession() {
   (await cookies()).delete(COOKIE);
 }
 
-export async function getSession(): Promise<Session | null> {
+/** Session courante — le jeton doit être valide ET l'utilisateur doit toujours exister dans sa société. */
+export const getSession = cache(async (): Promise<Session | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
+  let s: Session;
   try {
     const { payload } = await jwtVerify(token, await secret());
-    return {
+    s = {
       orgId: String(payload.orgId),
       userId: String(payload.userId),
       role: payload.role as Role,
@@ -72,7 +75,11 @@ export async function getSession(): Promise<Session | null> {
   } catch {
     return null;
   }
-}
+  // Un compte supprimé (ou une démo régénérée) invalide les sessions existantes.
+  const db = await getDb();
+  const [u] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, s.userId), eq(users.orgId, s.orgId), eq(users.active, true)));
+  return u ? s : null;
+});
 
 export async function requireSession(): Promise<Session> {
   const s = await getSession();
