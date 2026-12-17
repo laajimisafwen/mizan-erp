@@ -18,7 +18,7 @@ export default async function PrintPayslip({ params }: { params: Promise<{ id: s
     { label: "Salaire de base", gain: r.baseSalary },
     ...(r.absenceDeduction ? [{ label: `Absences non rémunérées (${inputs.absenceDays} j)`, retenue: r.absenceDeduction }] : []),
     ...(r.overtimeAmount ? [{ label: `Heures supplémentaires (${inputs.overtimeHours} h)`, gain: r.overtimeAmount }] : []),
-    ...items.map((i) => ({ label: `${i.label}${!i.cnss ? " (non soumis CNSS)" : ""}${!i.taxable ? " (non imposable)" : ""}`, gain: i.amount })),
+    ...items.map((i) => ({ label: `${i.inKind ? "Avantage en nature : " : ""}${i.label}${!i.cnss ? " (non soumis CNSS)" : ""}${!i.taxable ? " (non imposable)" : ""}`, gain: i.amount })),
   ];
 
   return (
@@ -26,7 +26,8 @@ export default async function PrintPayslip({ params }: { params: Promise<{ id: s
       <PrintButton />
       <header className="flex items-start justify-between border-b-2 border-brand-600 pb-3">
         <div>
-          <Logo />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {org.logo ? <img src={org.logo} alt="" className="max-h-12" /> : <Logo />}
           <p className="mt-2 font-semibold">{org.name}</p>
           <p>{[org.address, org.city].filter(Boolean).join(", ")}</p>
           <p>MF : {org.taxId ?? "—"} · N° employeur CNSS : {org.cnssEmployerNumber ?? "—"}</p>
@@ -75,10 +76,11 @@ export default async function PrintPayslip({ params }: { params: Promise<{ id: s
           <Line label="Contribution sociale de solidarité" rate={`${p.cssRate} %`} retenue={r.cssMonthly} />
           {r.advance > 0 && <Line label="Avance sur salaire" retenue={r.advance} />}
           {r.otherDeductions > 0 && <Line label="Autres retenues" retenue={r.otherDeductions} />}
+          {(r.inKindTotal ?? 0) > 0 && <Line label="Avantages en nature (non versés en net)" retenue={r.inKindTotal} />}
           <tr className="border-t-2 border-slate-300 font-semibold">
             <td className="p-1.5">Totaux</td><td /><td />
             <td className="p-1.5 text-right tabular-nums">{formatTND(r.grossSalary, false)}</td>
-            <td className="p-1.5 text-right tabular-nums">{formatTND(r.totalDeductions, false)}</td>
+            <td className="p-1.5 text-right tabular-nums">{formatTND(r.totalDeductions + (r.inKindTotal ?? 0), false)}</td>
           </tr>
         </tbody>
       </table>

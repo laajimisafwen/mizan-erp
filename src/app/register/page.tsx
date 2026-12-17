@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Créer un compte" };
 
 export default async function RegisterPage() {
-  if (await getSession()) redirect("/dashboard");
+  if (await getSession()) redirect("/apps");
   return (
     <AuthShell title="Créer l'espace de votre société">
       <ActionForm action={registerAction} className="space-y-4">

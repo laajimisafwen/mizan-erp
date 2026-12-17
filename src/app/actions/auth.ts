@@ -21,7 +21,7 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
     email: user.email,
     orgName: org.name,
   });
-  redirect("/dashboard");
+  redirect("/apps");
 }
 
 export async function registerAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -47,7 +47,7 @@ export async function registerAction(_: ActionState, fd: FormData): Promise<Acti
     if (isBusinessError(e)) return { error: e.message };
     throw e;
   }
-  redirect("/dashboard");
+  redirect("/apps");
 }
 
 export async function demoLoginAction(): Promise<ActionState> {

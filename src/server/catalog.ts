@@ -86,12 +86,18 @@ export interface ProductInput {
   vatRate: number;
   fodec?: boolean;
   active?: boolean;
+  categoryId?: string | null;
+  purchasePrice?: number;
+  trackStock?: boolean;
+  minStock?: number;
+  barcode?: string | null;
 }
 
 function validateProduct(input: ProductInput) {
   if (!input.name?.trim()) throw new AppError("La désignation est obligatoire");
   if (!(input.unitPrice >= 0)) throw new AppError("Le prix doit être positif");
   if (!(VAT_RATES as readonly number[]).includes(input.vatRate)) throw new AppError("Taux de TVA invalide");
+  if ((input.purchasePrice ?? 0) < 0 || (input.minStock ?? 0) < 0) throw new AppError("Prix d'achat ou stock minimum invalide");
 }
 
 export async function createProduct(db: DB, ctx: Ctx, input: ProductInput) {

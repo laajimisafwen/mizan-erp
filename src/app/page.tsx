@@ -40,7 +40,7 @@ const MODULES = [
 ];
 
 export default async function Home() {
-  if (await getSession()) redirect("/dashboard");
+  if (await getSession()) redirect("/apps");
   return (
     <div className="min-h-screen bg-gradient-to-b from-brand-950 via-brand-900 to-brand-800 text-white">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6">

@@ -46,3 +46,31 @@ body { @apply bg-slate-50 text-slate-800; }
   body { background: white; }
   @page { size: A4; margin: 12mm; }
 }
+
+/* Palette par application : les classes brand-* prennent la couleur de l'application ouverte. */
+[data-app="facture"] {
+  --color-brand-50: #eef4fb;
+  --color-brand-100: #d6e4f5;
+  --color-brand-200: #aec8ea;
+  --color-brand-300: #7ea6d9;
+  --color-brand-400: #4f80c2;
+  --color-brand-500: #2f64a8;
+  --color-brand-600: #24569a;
+  --color-brand-700: #1e4f8f;
+  --color-brand-800: #1b3f70;
+  --color-brand-900: #18335a;
+  --color-brand-950: #0d1d35;
+}
+[data-app="paie"] {
+  --color-brand-50: #fbf0f3;
+  --color-brand-100: #f5dbe3;
+  --color-brand-200: #ebb7c7;
+  --color-brand-300: #db88a2;
+  --color-brand-400: #c4587a;
+  --color-brand-500: #a8395c;
+  --color-brand-600: #8f2a4a;
+  --color-brand-700: #7a1f3d;
+  --color-brand-800: #631a32;
+  --color-brand-900: #4f162a;
+  --color-brand-950: #2d0a16;
+}

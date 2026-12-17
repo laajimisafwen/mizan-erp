@@ -15,6 +15,13 @@
       "when": 1797448305550,
       "tag": "0001_app_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797449681512,
+      "tag": "0002_v2_modules",
+      "breakpoints": true
     }
   ]
 }

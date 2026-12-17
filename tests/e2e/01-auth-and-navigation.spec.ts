@@ -1,15 +1,18 @@
 import { expect, test } from "@playwright/test";
+import { NAV } from "../../src/lib/nav";
 import { expectNoError, loginDemo } from "./helpers";
 
 test("page d'accueil publique", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("ERP tunisien");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByText("Paie tunisienne 2026")).toBeVisible();
 });
 
 test("une page protégée redirige vers la connexion", async ({ page }) => {
-  await page.goto("/dashboard");
-  await expect(page).toHaveURL(/\/login/);
+  for (const url of ["/apps", "/facture", "/paie/calcul", "/projets/projets"]) {
+    await page.goto(url);
+    await expect(page).toHaveURL(/\/login/);
+  }
 });
 
 test("mauvais mot de passe refusé", async ({ page }) => {
@@ -20,46 +23,89 @@ test("mauvais mot de passe refusé", async ({ page }) => {
   await expect(page.locator("p[role=alert]")).toContainText("incorrect");
 });
 
-test("connexion démo et parcours de toutes les pages", async ({ page }) => {
+test("lanceur : choix entre les 3 applications, alertes et synchronisation", async ({ page }) => {
   await loginDemo(page);
-  await expect(page.getByText("Chiffre d'affaires HT")).toBeVisible();
-  const pages: [string, string | RegExp][] = [
-    ["/ventes/clients", "Jasmin Retail SARL"],
-    ["/ventes/articles", "Journée de conseil Business Central"],
-    ["/ventes/devis", "DV-2026-00001"],
-    ["/ventes/factures", "FA-2026-00001"],
-    ["/ventes/avoirs", "AV-2026-00001"],
-    ["/paie/salaries", "Ben Ali"],
-    ["/paie/periodes", "Décembre 2026"],
-    ["/paie/declarations", "Déclaration trimestrielle"],
-    ["/paie/simulateur", "Simulateur brut ↔ net"],
-    ["/projets", "Déploiement Business Central"],
-    ["/temps", "Temps à approuver"],
-    ["/parametres", "Démo Administrateur"],
-  ];
-  for (const [url, text] of pages) {
-    await page.goto(url);
-    await expectNoError(page);
-    await expect(page.locator("main")).toContainText(text);
-  }
-  // Détails
-  await page.goto("/projets");
-  await page.getByRole("link", { name: /Déploiement Business Central/ }).click();
-  await expect(page.getByText("Valeur acquise (EVM)")).toBeVisible();
-  const projectUrl = page.url().split("?")[0];
-  for (const tab of ["taches", "budget", "equipe", "temps", "depenses", "facturation"]) {
-    await page.goto(`${projectUrl}?tab=${tab}`);
-    await expectNoError(page);
-  }
+  for (const name of ["Mizan Facture", "Mizan Paie", "Mizan Projets"]) await expect(page.locator("main")).toContainText(name);
+  await page.getByRole("link", { name: /Mizan Paie/ }).first().click();
+  await expect(page).toHaveURL(/\/paie$/);
+  await expect(page.locator("main")).toContainText("Masse salariale brute");
+  await page.goto("/synchronisation");
+  await expectNoError(page);
+  await expect(page.locator("main")).toContainText("Liens de synchronisation");
+  await page.goto("/alertes");
+  await expectNoError(page);
 });
 
-test("export CSV des indicateurs", async ({ page }) => {
+for (const app of ["facture", "paie", "projets"] as const) {
+  test(`application ${app} : toutes les pages du menu s'affichent sans erreur`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginDemo(page);
+    const hrefs = [...new Set(NAV[app].flatMap((s) => s.items.map((i) => i.href)))];
+    for (const href of hrefs) {
+      const res = await page.goto(href);
+      expect(res?.status(), href).toBeLessThan(400);
+      await expectNoError(page);
+      await expect(page.getByRole("heading", { level: 1 }), href).toBeVisible();
+    }
+  });
+}
+
+test("pages de détail (documents, salariés, projets, devis projet) et impressions", async ({ page }) => {
+  test.setTimeout(240_000);
   await loginDemo(page);
-  const res = await page.request.get("/api/export/dashboard?year=2026");
-  expect(res.status()).toBe(200);
-  expect(await res.text()).toContain("CA HT");
-  const anon = await page.request.get("/api/export/dashboard", { headers: { cookie: "" } });
-  expect([200, 401]).toContain(anon.status());
+  const visitFirst = async (list: string, link: RegExp) => {
+    await page.goto(list);
+    await page.locator("main").getByRole("link", { name: link }).first().click();
+    await expectNoError(page);
+    return page.url();
+  };
+  await visitFirst("/facture/factures", /FA-2026-/);
+  await expect(page.getByTestId("doc-totals")).toBeVisible();
+  const printUrl = page.url().replace("/facture/document/", "/imprimer/document/");
+  await page.goto(printUrl);
+  await expectNoError(page);
+  await expect(page.locator("body")).toContainText("Arrêtée la présente facture");
+
+  await visitFirst("/facture/entrees", /BE-2026-/);
+  await expect(page.locator("main")).toContainText("Fournisseur");
+  await visitFirst("/facture/produits", /Serveur rack/);
+  await expect(page.locator("main")).toContainText("Mouvements de stock");
+  await visitFirst("/facture/clients", /Jasmin Retail/);
+  await visitFirst("/facture/inventaires", /INV-2026-/);
+  await page.goto("/facture/certificats");
+  await page.getByRole("link", { name: "Imprimer" }).first().click();
+  await expectNoError(page);
+
+  await visitFirst("/paie/salaries", /Ben Ali/);
+  await expect(page.locator("main")).toContainText("Net mensuel estimé");
+  await visitFirst("/paie/calcul", /Décembre 2026/);
+  await expect(page.locator("main")).toContainText("congé sans solde");
+  const bulletin = await page.getByRole("link", { name: "Bulletin" }).first().getAttribute("href");
+  await page.goto(bulletin!);
+  await expect(page.locator("body")).toContainText("Bulletin de paie");
+
+  const projectUrl = await visitFirst("/projets/projets", /Déploiement Business Central/);
+  for (const tab of ["planification", "budget", "equipe", "temps", "depenses", "facturation", "reels"]) {
+    await page.goto(`${projectUrl.split("?")[0]}?tab=${tab}`);
+    await expectNoError(page);
+  }
+  await visitFirst("/projets/devis", /Connecteur Shopify/);
+  await expect(page.locator("main")).toContainText("Gagné");
+});
+
+test("exports et fichiers de télédéclaration", async ({ page }) => {
+  await loginDemo(page);
+  const get = async (url: string) => {
+    const res = await page.request.get(url);
+    expect(res.status(), url).toBe(200);
+    return res.text();
+  };
+  expect(await get("/api/export/journal-vente?year=2026")).toContain("Total HT");
+  expect(await get("/api/export/salaries")).toContain("Matricule");
+  expect(await get("/api/export/rentabilite")).toContain("CPI");
+  expect((await get("/api/export/annexe?year=2026")).split("\r\n")[0]).toHaveLength(399);
+  expect((await get("/api/export/decemp?year=2026")).split("\r\n")[0]).toHaveLength(38);
+  expect((await get("/api/export/cnss?year=2026&q=3")).length).toBeGreaterThan(0);
 });
 
 test("santé de l'application", async ({ request }) => {

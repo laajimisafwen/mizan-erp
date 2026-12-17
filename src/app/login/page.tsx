@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Connexion" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ demo?: string }> }) {
-  if (await getSession()) redirect("/dashboard");
+  if (await getSession()) redirect("/apps");
   const { demo } = await searchParams;
   return (
     <AuthShell title="Connexion à votre espace">

@@ -10,6 +10,8 @@ import {
 } from "@/lib/tax/payroll";
 import { round3 } from "@/lib/money";
 import { AppError, assertCan, audit, nextSequence, notFound, type Ctx } from "./core";
+import { autoVariables, logPayrollSync, markAutoVariablesUsed, reimbursementItem } from "./hr";
+import { allocatePayrollToProjects, syncPayrollCostRates } from "./sync";
 
 /* ───────────── Salariés ───────────── */
 
@@ -34,6 +36,13 @@ export interface EmployeeInput {
   costRate?: number;
   billRate?: number;
   active?: boolean;
+  paymentMode?: "transfer" | "cash" | "check";
+  maritalStatus?: number;
+  address?: string | null;
+  endDate?: string | null;
+  leaveInitialBalance?: number;
+  roleId?: string | null;
+  capacityHours?: number;
 }
 
 function validateEmployee(e: EmployeeInput) {
@@ -42,6 +51,8 @@ function validateEmployee(e: EmployeeInput) {
   if (e.cin && !/^\d{8}$/.test(e.cin)) throw new AppError("Le numéro CIN doit comporter 8 chiffres");
   if (e.bankRib && !/^\d{20}$/.test(e.bankRib.replace(/\s/g, ""))) throw new AppError("Le RIB doit comporter 20 chiffres");
   if (e.weeklyHours && ![40, 48].includes(e.weeklyHours)) throw new AppError("Régime horaire : 40 h ou 48 h");
+  if (e.endDate && e.hireDate && e.endDate < e.hireDate) throw new AppError("La date de fin de contrat précède l'embauche");
+  if (e.maritalStatus !== undefined && ![1, 2, 3, 4].includes(e.maritalStatus)) throw new AppError("Situation familiale invalide");
   for (const k of ["children", "studentChildren", "disabledChildren", "dependentParents"] as const) {
     if ((e[k] ?? 0) < 0) throw new AppError("Situation familiale invalide");
   }
@@ -109,6 +120,10 @@ export interface PayslipVariables {
   advance?: number;
   otherDeductions?: number;
   extraItems?: PayItem[];
+  /** Remboursement de notes de frais (non soumis, non imposable) */
+  reimbursement?: number;
+  /** Origine des éléments pré-remplis par la synchronisation */
+  autoNotes?: string[];
 }
 
 function buildInput(emp: Employee, items: PayItem[], v: PayslipVariables) {
@@ -119,7 +134,7 @@ function buildInput(emp: Employee, items: PayItem[], v: PayslipVariables) {
     overtimeHours: v.overtimeHours ?? 0,
     advance: v.advance ?? 0,
     otherDeductions: v.otherDeductions ?? 0,
-    items: [...items, ...(v.extraItems ?? [])],
+    items: [...items, ...(v.extraItems ?? []), ...reimbursementItem(v.reimbursement ?? 0)],
     family: {
       headOfFamily: emp.headOfFamily,
       children: emp.children,
@@ -183,20 +198,36 @@ export async function createPayrollRun(db: DB, ctx: Ctx, year: number, month: nu
       .insert(payrollRuns)
       .values({ orgId: ctx.orgId, year, month, params: params as unknown as Record<string, unknown> })
       .returning();
+    const counts = { leaves: 0, overtime: 0, expenses: 0 };
     for (const emp of emps) {
-      const items = allItems.filter((i) => i.employeeId === emp.id).map(({ label, amount, cnss, taxable }) => ({ label, amount, cnss, taxable }));
-      const input = buildInput(emp, items, {});
+      const items = allItems.filter((i) => i.employeeId === emp.id).map(({ label, amount, cnss, taxable, inKind }) => ({ label, amount, cnss, taxable, inKind }));
+      const auto = await autoVariables(tx as unknown as DB, ctx, emp.id, year, month);
+      const variables: PayslipVariables = {
+        absenceDays: auto.absenceDays,
+        overtimeHours: auto.overtimeHours,
+        reimbursement: auto.reimbursement,
+        autoNotes: auto.notes,
+      };
+      const input = buildInput(emp, items, variables);
       const result = computePayslip(input, params);
-      await tx.insert(payslips).values({
-        orgId: ctx.orgId,
-        runId: run.id,
-        employeeId: emp.id,
-        inputs: { ...input, variables: {} } as unknown as Record<string, unknown>,
-        result: result as unknown as Record<string, number>,
-        ...slipColumns(result),
-      });
+      const [slip] = await tx
+        .insert(payslips)
+        .values({
+          orgId: ctx.orgId,
+          runId: run.id,
+          employeeId: emp.id,
+          inputs: { ...input, variables } as unknown as Record<string, unknown>,
+          result: result as unknown as Record<string, number>,
+          ...slipColumns(result),
+        })
+        .returning();
+      await markAutoVariablesUsed(tx as unknown as DB, ctx, slip.id, auto);
+      if (auto.absenceDays) counts.leaves++;
+      if (auto.overtimeHours) counts.overtime++;
+      if (auto.reimbursement) counts.expenses++;
     }
     await refreshRunTotals(tx as unknown as DB, run.id);
+    await logPayrollSync(tx as unknown as DB, ctx, counts, `${String(month).padStart(2, "0")}/${year}`);
     await audit(tx as unknown as DB, ctx, "create", "payroll_run", run.id, { year, month });
     return run;
   });
@@ -222,9 +253,12 @@ export async function updatePayslipVariables(db: DB, ctx: Ctx, payslipId: string
   const run = await getRunRow(db, ctx, slip.runId);
   if (run.status !== "draft") throw new AppError("La paie est validée : le bulletin n'est plus modifiable");
   const { employee, items } = await getEmployee(db, ctx, slip.employeeId);
+  const previous = ((slip.inputs as Record<string, unknown>).variables ?? {}) as PayslipVariables;
+  // Les remboursements de frais issus de la synchronisation sont conservés.
+  v = { reimbursement: previous.reimbursement, autoNotes: previous.autoNotes, ...v };
   const input = buildInput(
     employee,
-    items.map(({ label, amount, cnss, taxable }) => ({ label, amount, cnss, taxable })),
+    items.map(({ label, amount, cnss, taxable, inKind }) => ({ label, amount, cnss, taxable, inKind })),
     v,
   );
   const result = computePayslip(input, run.params as unknown as PayrollParams);
@@ -251,6 +285,11 @@ export async function setPayrollRunStatus(db: DB, ctx: Ctx, runId: string, statu
     .where(eq(payrollRuns.id, runId))
     .returning();
   await audit(db, ctx, status, "payroll_run", runId);
+  if (status === "validated") {
+    // Synchronisation Paie → Projets : coût horaire réel et imputation du coût réel aux projets.
+    await syncPayrollCostRates(db, ctx);
+    await allocatePayrollToProjects(db, ctx, runId);
+  }
   return u;
 }
 
@@ -279,6 +318,9 @@ export async function getPayrollRun(db: DB, ctx: Ctx, runId: string) {
       matricule: employees.matricule,
       position: employees.position,
       bankRib: employees.bankRib,
+      paymentMode: employees.paymentMode,
+      cin: employees.cin,
+      cnssNumber: employees.cnssNumber,
     })
     .from(payslips)
     .innerJoin(employees, eq(employees.id, payslips.employeeId))

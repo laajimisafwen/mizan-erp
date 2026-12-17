@@ -5,7 +5,7 @@ export async function loginDemo(page: Page) {
   await page.getByLabel("E-mail").fill("demo@mizan.tn");
   await page.getByLabel("Mot de passe").fill("Demo2026!");
   await page.getByRole("button", { name: "Se connecter" }).click();
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL(/\/apps/);
 }
 
 export async function registerCompany(page: Page, suffix: string) {
@@ -15,7 +15,7 @@ export async function registerCompany(page: Page, suffix: string) {
   await page.getByLabel("E-mail *").fill(`e2e-${suffix}@mizan.tn`);
   await page.getByLabel(/Mot de passe/).fill("TestE2E2026!");
   await page.getByRole("button", { name: "Créer mon espace" }).click();
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL(/\/apps/);
 }
 
 /** Échoue si la page affiche une erreur Next.js ou une erreur serveur. */

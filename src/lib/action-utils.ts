@@ -55,3 +55,27 @@ export const boolF = (fd: FormData, k: string) => {
   return v === "on" || v === "true" || v === "1";
 };
 export const ids = (fd: FormData, k = "ids") => fd.getAll(k).map(String).filter(Boolean);
+
+export type OpHandler = (db: DB, s: Session, fd: FormData) => Promise<string | { message?: string; redirect: string } | void>;
+
+/**
+ * Exécute l'opération « op » d'un formulaire parmi un ensemble de gestionnaires.
+ * Un gestionnaire peut demander une redirection après succès.
+ */
+export async function dispatch(ops: Record<string, OpHandler>, fd: FormData): Promise<ActionState & { redirectTo?: string }> {
+  const op = str(fd, "op");
+  const handler = ops[op];
+  if (!handler) return { error: `Action inconnue : ${op}` };
+  let redirectTo: string | undefined;
+  const res = await mutate(async (db, s) => {
+    const r = await handler(db, s, fd);
+    if (r && typeof r === "object") {
+      redirectTo = r.redirect;
+      return r.message;
+    }
+    return r ?? undefined;
+  });
+  return { ...res, redirectTo };
+}
+
+export const numList = (fd: FormData, k: string) => fd.getAll(k).map((v) => Number(String(v).replace(",", "."))).filter((n) => Number.isFinite(n));

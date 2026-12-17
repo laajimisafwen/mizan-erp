@@ -2,57 +2,51 @@
 
 **ERP SaaS tunisien** qui réunit **facturation**, **paie** et **gestion de projets** (inspiré de Dynamics 365 Project Operations), avec les règles fiscales et sociales tunisiennes en vigueur (Loi de finances 2026).
 
-> Démo : `demo@mizan.tn` / `Demo2026!` (chef de projet : `manager@mizan.tn` / `Demo2026!`)
+> En ligne : https://mizan-erp-ashy.vercel.app — démo : `demo@mizan.tn` / `Demo2026!` (chef de projet : `manager@mizan.tn` / `Demo2026!`)
 
 ---
 
-## Fonctionnalités
+## Trois applications indépendantes, synchronisées
 
-### 1. Ventes & facturation
-- Clients (matricule fiscal contrôlé, client public, suspension de TVA), articles et services
-- **Devis → facture → avoir** avec numérotation continue et sans trou (`FA-2026-00001`, `DV-…`, `AV-…`)
-- TVA **19 / 13 / 7 / 0 %** par ligne avec récapitulatif par taux, **FODEC 1 %** (inclus dans l'assiette TVA)
-- **Droit de timbre** paramétrable (1,000 TND ; 1,500 / 2,000 TND grandes surfaces — LF 2026)
-- **Retenue à la source** (1 %, 1,5 %, 3 %…) au-delà du seuil de 1 000 TND et **retenue TVA 25 / 50 / 100 %** (organismes publics)
-- Facture validée non modifiable → correction par **avoir** (plafonné au montant restant)
-- Règlements partiels (virement, chèque, traite…), statut payé / partiel, factures en retard
-- Impression A4 / PDF avec **montant en toutes lettres** (« Arrêtée la présente facture… ») et **QR code**
-- Montants en dinars à **3 décimales** (millimes), arrondis au millime
+Après connexion, l'utilisateur choisit son application dans le **lanceur** (`/apps`). Chaque application a son propre menu, ses couleurs et peut être activée ou désactivée par l'administrateur ; elles partagent la même société, les mêmes utilisateurs et sont reliées par **9 liens de synchronisation** paramétrables (`/synchronisation`).
 
-### 2. Paie & RH (règles 2026)
-| Élément | Valeur appliquée |
-|---|---|
-| CNSS salariale | **9,68 %** (9,18 % + 0,5 % perte d'emploi, LF 2025) |
-| CNSS patronale | **17,07 %** + accident du travail (0,4 % à 4 %) |
-| TFP / FOPROLOS | 2 % (1 % industrie) / 1 % |
-| IRPP | **Barème LF 2025 à 8 tranches** : 0 / 15 / 25 / 30 / 33 / 36 / 38 / 40 % |
-| Frais professionnels | 10 % plafonnés à 2 000 TND/an |
-| Déductions | chef de famille 300 ; enfant 100 (4 max.) ; étudiant 1 000 ; handicapé 2 000 ; parent 5 % plaf. 150 |
-| CSS | **0,5 %** en 2025-2026 (LF 2026 art. 87), **1 % à partir de 2027**, exonérée ≤ 5 000 TND |
+### Mizan Facture (`/facture`) — menus de Facture Tunisie
+- **Accueil** : tableau de bord (CA, encaissements, créances, TVA à payer, valeur du stock, retards, top clients), historique des mises à jour.
+- **Données** : fiche d'entreprise et logo, mise en page des documents (couleur, QR, montant en lettres, RIB, pied de page), paramètres fiscaux et préfixes, TVA active (19/13/7/0), unités, numéros initiaux, compteur de documents (quota), clôture / réouverture de l'année commerciale.
+- **Catalogue** : catégories, produits et services (prix d'achat, stock minimum, code-barres, FODEC).
+- **Achat** : fournisseurs, bons d'entrée (entrée en stock au CMUP, TVA déductible), certificats de retenue à la source (manuels ou générés depuis un bon d'entrée).
+- **Vente** : clients, devis (→ BL ou facture), bons de sortie, bons de livraison (sortie de stock, facturation groupée de plusieurs BL), factures, notes d'honoraires (RS sur honoraires), avoirs, journal de vente ventilé par taux de TVA (export CSV), règlements (chèques/traites à échéance, banque).
+- **Stock** : état du stock valorisé, mouvements, inventaires avec écarts.
+- **Mon compte** : abonnement (offre gratuite, quotas), utilisateurs.
 
-- Fiche salarié (CIN, CNSS, RIB, situation familiale, primes fixes soumises/non soumises CNSS et IRPP)
-- Paie mensuelle : absences (base 26 j), heures supplémentaires (125 %), primes ponctuelles, avances, retenues
-- Validation → bulletins figés ; **bulletin de paie imprimable** avec détail du calcul IRPP annualisé
-- **Déclaration trimestrielle CNSS**, **état annuel IRPP / CSS**, **ordre de virement** (CSV)
-- **Simulateur brut ↔ net** (calcul inverse par dichotomie)
-- Tous les taux sont **surchargeables par société** (Paramètres) pour suivre les futures lois de finances
+### Mizan Paie (`/paie`) — menus de Paie Tunisie (règles 2026)
+- **Données** : fiche employeur, salariés (contrat, situation familiale, mode de paiement, solde de congé), primes et indemnités, avantages en nature, paramètres de paie (CNSS 9,68/17,07 %, AT, TFP, FOPROLOS, CSS, acquisition des congés).
+- **Paie** : calcul mensuel (IRPP barème LF 2025, frais pro 10 % plafonnés, déductions familiales, CSS 0,5 % en 2026), variables (absences, heures sup., primes, avances), journal de paie, journal avancé par rubrique, virements bancaires (ordre imprimable + CSV), état de caisse, simulateur brut ↔ net.
+- **CNSS** : état trimestriel, bordereau de déclaration, fichier de télédéclaration.
+- **Documents** : état de congé (demandes, approbations, soldes), certificats de retenue d'impôt, export des salariés, déclaration d'employeur (Annexe I) et fichiers DGI `ANXEMP_1_AA_1` (399 car.) et `DECEMP_AA` (38 car.).
+- **Mon compte** : identification (matricule fiscal décomposé, contrôles avant déclaration), abonnement, utilisateurs.
 
-### 3. Projets (inspiré de Project Operations)
-- **Cycle de vie** : brouillon → en cours ⇄ suspendu → terminé → clôturé (contrôles : pas de clôture avec des temps en attente)
-- **WBS** (tâches, heures prévues, avancement), équipe avec **taux de coût / de vente** par projet
-- **Budget prévisionnel vs réel** par catégorie (main-d'œuvre, frais, matériel, sous-traitance)
-- **Feuilles de temps et dépenses** avec workflow brouillon → soumis → approuvé / rejeté
-- **Comptabilisation des coûts et revenus** : coût réel = temps approuvés × coût horaire + dépenses ; revenu reconnu en régie (temps facturables + refacturation majorée) ou au **forfait à l'avancement par les coûts**
-- **Facturation** : en régie (génération automatique de la facture depuis les temps/dépenses non facturés) ou au **forfait par jalons**
-- **Rentabilité et indicateurs** : en-cours non facturé (WIP), marge, taux facturable, **valeur acquise (PV, EV, CPI, SPI, EAC)**, santé du projet
-- Tableau de bord + **exports CSV** compatibles Excel / **Power BI**
+### Mizan Projets (`/projets`) — fonctionnalités de Dynamics 365 Project Operations
+- **Ventes** : opportunités et pipeline pondéré, devis projet (lignes régie/forfait, estimations par rôle, coût, marge), devis gagné → **contrat**, projets, budget, jalons 30/70 et demandes de ressources créés automatiquement.
+- **Projets** : cycle de vie, planification WBS avec prédécesseurs et **diagramme de Gantt**, budget prévisionnel vs réel, EVM (CPI, SPI, EAC), santé du projet, rentabilité (export CSV Power BI / Excel).
+- **Ressources** : rôles, compétences (niveaux 1–5), capacité, demandes de ressources avec recherche par score (rôle + compétence + disponibilité), réservations, planning d'occupation (heatmap).
+- **Temps & dépenses** : feuille de temps hebdomadaire, dépenses par catégorie (majoration, refacturable, remboursable sur la paie), approbations.
+- **Finance** : listes de prix coût/vente par rôle, catégories de dépenses, **réels** (coût, vente non facturée, vente facturée — comme le journal de Project Operations), propositions de facture envoyées dans Mizan Facture.
 
-### Transverse
-- Multi-sociétés (SaaS multi-tenant, isolation des données par société)
-- Rôles : administrateur, chef de projet, comptable, RH, collaborateur
-- Journal d'audit, endpoint de supervision `/api/health`
+### Synchronisation entre les applications
+| Lien | De → vers | Effet |
+|---|---|---|
+| Clients partagés | Facture → Projets | un seul fichier clients |
+| Salariés = ressources | Paie → Projets | les salariés actifs sont réservables |
+| Coût horaire réel | Paie → Projets | coût employeur du dernier bulletin validé ÷ heures mensuelles |
+| Coût réel de la paie | Paie → Projets | écart coût réel − standard imputé aux projets au prorata des heures |
+| Factures projet | Projets → Facture | propositions de facture créées en brouillon |
+| Ventes facturées | Facture → Projets | facture validée : extourne du non facturé, vente facturée (avoir : négatif) |
+| Heures supplémentaires | Projets → Paie | heures approuvées au-delà de l'horaire mensuel |
+| Notes de frais | Projets → Paie | remboursement non imposable sur le bulletin |
+| Congés sans solde | RH → Paie | jours d'absence pré-remplis |
 
----
+Le lanceur et la page **Alertes** signalent ce qui demande une action : factures en retard, BL non facturés, stock bas, fins de CDD, congés à valider, paie non validée, approbations, demandes de ressources ouvertes, non facturé ancien, projets en dérive.
 
 ## Architecture
 
@@ -63,7 +57,9 @@ Next.js 16 (App Router, Server Components, Server Actions) + TypeScript
 ├── src/lib/project/…            Indicateurs projet / EVM (pur, testé)
 ├── src/server/*.ts              Services métier (règles, workflows, RBAC, multi-tenant)
 ├── src/db/schema.ts             Schéma Drizzle ORM (PostgreSQL)
-├── src/app/                     Pages et Server Actions
+├── src/app/apps                 Lanceur des 3 applications, alertes, synchronisation
+├── src/app/facture|paie|projets Les 3 applications (une mise en page et un menu chacune)
+├── src/app/api/export           Exports CSV et fichiers de télédéclaration (CNSS, DGI)
 └── tests/                       unit · integration (PGlite) · e2e (Playwright)
 ```
 
@@ -89,8 +85,8 @@ Sans `DATABASE_URL`, l'application utilise automatiquement PGlite (aucun serveur
 ## Tests
 
 ```bash
-npm test             # 149 tests unitaires et d'intégration (Vitest + PGlite)
-npm run test:e2e     # 10 scénarios de bout en bout (Playwright, navigateur réel)
+npm test             # 205 tests unitaires et d'intégration (Vitest + PGlite)
+npm run test:e2e     # 17 scénarios de bout en bout (Playwright, navigateur réel) — dont la visite de toutes les pages des 3 applications
 ```
 
 Scénarios couverts : barème IRPP et taux effectifs, cas de référence PwC (2 000 TND → net 1 544,727 TND), CSS 2026/2027, CNSS, déductions familiales, absences, heures sup, primes, simulateur inverse ; TVA multi-taux, FODEC, timbre, retenues, arrondis au millime, montant en lettres ; cycle devis → facture → règlement → avoir, numérotation, plafonds, droits d'accès, isolation multi-sociétés ; paie mensuelle, validation, déclarations CNSS/IRPP ; projets en régie et au forfait, workflow d'approbation, facturation, EVM, clôture ; tableau de bord ; parcours UI complets.
@@ -102,7 +98,7 @@ Scénarios couverts : barème IRPP et taux effectifs, cas de référence PwC (2 
    - `DATABASE_URL` = chaîne Neon (`postgresql://…?sslmode=require`)
    - `AUTH_SECRET` (optionnel) : sinon un secret aléatoire est généré au premier démarrage et stocké en base
    - `SEED_DEMO` = `false` pour ne pas créer le compte de démo (optionnel)
-3. Le build (`vercel-build`) applique les migrations puis construit l'application.
+3. Le build (`vercel-build`) applique les migrations, crée ou met à jour la démo (versionnée), puis construit l'application.
 
 ## Avertissement
 

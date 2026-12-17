@@ -97,6 +97,8 @@ export interface PayItem {
   cnss: boolean;
   /** Imposable à l'IRPP */
   taxable: boolean;
+  /** Avantage en nature : entre dans les bases CNSS/IRPP mais n'est pas versé en numéraire */
+  inKind?: boolean;
 }
 
 export interface FamilySituation {
@@ -127,6 +129,7 @@ export interface PayslipResult {
   absenceDeduction: number;
   overtimeAmount: number;
   itemsTotal: number;
+  inKindTotal: number;
   grossSalary: number;
   cnssBase: number;
   cnssEmployee: number;
@@ -222,7 +225,9 @@ export function computePayslip(input: PayslipInput, params: PayrollParams): Pays
   const advance = round3(input.advance ?? 0);
   const otherDeductions = round3(input.otherDeductions ?? 0);
   const totalDeductions = round3(cnssEmployee + irppMonthly + cssMonthly + advance + otherDeductions);
-  const netSalary = round3(grossSalary - totalDeductions);
+  const inKindTotal = round3(items.filter((i) => i.inKind).reduce((a, i) => a + i.amount, 0));
+  // Les avantages en nature sont déjà « perçus » : ils ne sont pas versés avec le net.
+  const netSalary = round3(grossSalary - totalDeductions - inKindTotal);
 
   const cnssEmployer = round3(cnssBase * (params.cnssEmployerRate / 100));
   const workAccident = round3(cnssBase * (params.workAccidentRate / 100));
@@ -235,6 +240,7 @@ export function computePayslip(input: PayslipInput, params: PayrollParams): Pays
     absenceDeduction,
     overtimeAmount,
     itemsTotal,
+    inKindTotal,
     grossSalary,
     cnssBase,
     cnssEmployee,

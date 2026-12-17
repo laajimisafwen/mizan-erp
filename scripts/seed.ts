@@ -5,10 +5,20 @@
 import "dotenv/config";
 import { eq } from "drizzle-orm";
 import { getDb, type DB } from "../src/db";
-import { users } from "../src/db/schema";
+import {
+  appSettings, contracts, documents, opportunities, organizations, payslips, projectQuotes, projects, resourceRequests, timeEntries, users, withholdingCertificates,
+} from "../src/db/schema";
 import { registerOrganization, updateOrganization, createUser } from "../src/server/accounts";
 import { createCustomer, createProduct } from "../src/server/catalog";
-import { addPayment, convertQuoteToInvoice, createDocument, createFullCreditNote, setQuoteStatus, validateDocument } from "../src/server/sales";
+import {
+  addPayment, convertQuote, convertQuoteToInvoice, createDocument, createFullCreditNote, invoiceDeliveries, setQuoteStatus, validateDocument,
+} from "../src/server/sales";
+import { certificateFromReceipt, createCategory, createSupplier, createWithholdingCertificate, updateLayout } from "../src/server/facture-admin";
+import { createInventory, getInventory, setInventoryCounts, validateInventory } from "../src/server/stock";
+import { createRubric, requestLeave, setLeaveStatus } from "../src/server/hr";
+import { createExpenseCategory, createPriceList, createRole, setPriceLine } from "../src/server/pricing";
+import { bookResource, createBooking, createResourceRequest, createSkill, listResourceRequests, setEmployeeRole, setEmployeeSkill } from "../src/server/resources";
+import { activateQuote, addEstimate, addQuoteLine, createOpportunity, createProjectQuote, setOpportunityStage, winQuote } from "../src/server/po-sales";
 import { createEmployee, createPayrollRun, getPayrollRun, setPayrollRunStatus, updatePayslipVariables } from "../src/server/payroll";
 import {
   addBudgetLine, addMember, addMilestone, addTask, approveExpenses, approveTime, createProject,
@@ -29,11 +39,29 @@ function weekdays(from: string, to: string): string[] {
   return out;
 }
 
+/** Version du jeu de démo : l'augmenter régénère la démo existante au prochain déploiement. */
+export const SEED_VERSION = 2;
+const VERSION_KEY = "demo_seed_version";
+
+/** Supprime une société de démo : d'abord les tables liées sans suppression en cascade, puis la société. */
+async function resetOrganization(db: DB, orgId: string) {
+  await db.delete(projectQuotes).where(eq(projectQuotes.orgId, orgId));
+  for (const t of [opportunities, contracts, resourceRequests, timeEntries, payslips, withholdingCertificates, documents, projects] as const) {
+    await db.delete(t).where(eq(t.orgId, orgId));
+  }
+  await db.delete(organizations).where(eq(organizations.id, orgId));
+}
+
 export async function seed(db: DB) {
-  const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, "demo@mizan.tn"));
+  const exists = await db.select({ id: users.id, orgId: users.orgId }).from(users).where(eq(users.email, "demo@mizan.tn"));
   if (exists.length) {
-    console.log("ℹ Données de démo déjà présentes");
-    return;
+    const [v] = await db.select().from(appSettings).where(eq(appSettings.key, VERSION_KEY));
+    if (Number(v?.value ?? 1) >= SEED_VERSION) {
+      console.log("ℹ Données de démo déjà présentes (version " + (v?.value ?? 1) + ")");
+      return;
+    }
+    console.log("↻ Mise à jour de la démo vers la version " + SEED_VERSION);
+    await resetOrganization(db, exists[0].orgId);
   }
   const { org, user } = await registerOrganization(db, {
     orgName: "Carthage Digital SARL",
@@ -49,9 +77,13 @@ export async function seed(db: DB) {
     tradeRegister: "B01234562020",
     cnssEmployerNumber: "123456-78",
     address: "Rue du Lac Biwa, Les Berges du Lac",
+    postalCode: "1053",
+    activity: "Conseil et intégration de systèmes ERP",
     phone: "+216 71 000 000",
+    email: "contact@carthage-digital.tn",
     bankRib: "08006012345678901234",
   });
+  await updateLayout(db, ctx, { primaryColor: "#1e4f8f", showLogo: true, showQr: true, showAmountInWords: true, showBankDetails: true, footerText: "Pénalités de retard : 1 % par mois de retard. Escompte pour paiement anticipé : néant.", signatureLabel: "Cachet et signature" });
   await createUser(db, ctx, { name: "Chef de projet Démo", email: "manager@mizan.tn", password: "Demo2026!", role: "manager" });
 
   // Clients
@@ -63,15 +95,44 @@ export async function seed(db: DB) {
     export: await createCustomer(db, ctx, { name: "Euromed Export (totalement exportatrice)", taxId: "3333333/E/N/000", city: "Bizerte", vatExempt: true }),
   };
 
-  // Catalogue
-  const p = {
-    consult: await createProduct(db, ctx, { name: "Journée de conseil Business Central", unit: "J", unitPrice: 800, vatRate: 19 }),
-    dev: await createProduct(db, ctx, { name: "Journée de développement AL / Power Platform", unit: "J", unitPrice: 650, vatRate: 19 }),
-    licence: await createProduct(db, ctx, { name: "Licence BC Essentials (utilisateur / mois)", unit: "Mois", unitPrice: 280, vatRate: 19 }),
-    training: await createProduct(db, ctx, { name: "Formation utilisateurs (forfait)", unit: "Forfait", unitPrice: 1200, vatRate: 19 }),
-    server: await createProduct(db, ctx, { name: "Serveur rack assemblé localement", kind: "product", unit: "U", unitPrice: 4500, vatRate: 19, fodec: true }),
-    book: await createProduct(db, ctx, { name: "Guide fiscal tunisien 2026", kind: "product", unit: "U", unitPrice: 45, vatRate: 7 }),
+  // Catalogue : catégories, services et articles stockés
+  const cat = {
+    services: await createCategory(db, ctx, { name: "Services de conseil", description: "Prestations facturées à la journée" }),
+    licences: await createCategory(db, ctx, { name: "Licences et abonnements" }),
+    materiel: await createCategory(db, ctx, { name: "Matériel informatique", description: "Articles gérés en stock" }),
+    edition: await createCategory(db, ctx, { name: "Édition" }),
   };
+  const p = {
+    consult: await createProduct(db, ctx, { name: "Journée de conseil Business Central", unit: "J", unitPrice: 800, vatRate: 19, categoryId: cat.services.id }),
+    dev: await createProduct(db, ctx, { name: "Journée de développement AL / Power Platform", unit: "J", unitPrice: 650, vatRate: 19, categoryId: cat.services.id }),
+    licence: await createProduct(db, ctx, { name: "Licence BC Essentials (utilisateur / mois)", unit: "Mois", unitPrice: 280, vatRate: 19, categoryId: cat.licences.id }),
+    training: await createProduct(db, ctx, { name: "Formation utilisateurs (forfait)", unit: "Forfait", unitPrice: 1200, vatRate: 19, categoryId: cat.services.id }),
+    server: await createProduct(db, ctx, { name: "Serveur rack assemblé localement", kind: "product", unit: "U", unitPrice: 4500, purchasePrice: 3200, vatRate: 19, fodec: true, trackStock: true, minStock: 2, categoryId: cat.materiel.id, barcode: "6191234500017" }),
+    laptop: await createProduct(db, ctx, { name: "PC portable 15\" i7 / 16 Go", kind: "product", unit: "U", unitPrice: 3100, purchasePrice: 2450, vatRate: 19, trackStock: true, minStock: 3, categoryId: cat.materiel.id }),
+    scanner: await createProduct(db, ctx, { name: "Douchette code-barres sans fil", kind: "product", unit: "U", unitPrice: 320, purchasePrice: 190, vatRate: 19, trackStock: true, minStock: 5, categoryId: cat.materiel.id }),
+    book: await createProduct(db, ctx, { name: "Guide fiscal tunisien 2026", kind: "product", unit: "U", unitPrice: 45, purchasePrice: 22, vatRate: 7, trackStock: true, minStock: 10, categoryId: cat.edition.id }),
+  };
+
+  // Achats : fournisseurs, bons d'entrée (entrée en stock au CMUP), certificats de retenue
+  const sup = {
+    tech: await createSupplier(db, ctx, { name: "Tunisie Tech Distribution SA", taxId: "4444444/F/M/000", city: "Tunis", withholdingRate: 1.5, phone: "+216 71 111 222" }),
+    edition: await createSupplier(db, ctx, { name: "Éditions Fiscales de Tunisie", taxId: "5555555/G/A/000", city: "Sfax", withholdingRate: 1.5 }),
+    hosting: await createSupplier(db, ctx, { name: "Cloud Hosting Maghreb SARL", taxId: "6666666/H/M/000", city: "Ariana", withholdingRate: 1.5 }),
+  };
+  const buy = (prod: { id: string; name: string; unit: string; vatRate: number; fodec: boolean }, quantity: number, unitCost: number) => ({
+    productId: prod.id, description: prod.name, unit: prod.unit, unitPrice: unitCost, unitCost, vatRate: prod.vatRate, fodec: prod.fodec, quantity,
+  });
+  const receipts: [string, string, string, ReturnType<typeof buy>[]][] = [
+    [sup.tech.id, "2026-01-08", "FV-TTD-2026-0012", [buy(p.server, 4, 3200), buy(p.laptop, 6, 2450), buy(p.scanner, 15, 190)]],
+    [sup.edition.id, "2026-01-12", "F-EFT-118", [buy(p.book, 60, 22)]],
+    [sup.tech.id, "2026-06-02", "FV-TTD-2026-0187", [buy(p.server, 2, 3350), buy(p.laptop, 4, 2500)]],
+  ];
+  for (const [supplierId, date, ref, lines] of receipts) {
+    const r = await createDocument(db, ctx, { type: "receipt", supplierId, supplierRef: ref, issueDate: date, lines });
+    await validateDocument(db, ctx, r.id);
+    await certificateFromReceipt(db, ctx, r.id, date);
+  }
+  await createWithholdingCertificate(db, ctx, { supplierId: sup.hosting.id, date: "2026-03-31", grossAmount: 2380, rate: 1.5, nature: "Hébergement cloud — 1er trimestre" });
   const line = (prod: { id: string; name: string; unit: string; unitPrice: number; vatRate: number; fodec: boolean }, quantity: number, discountPct = 0) => ({
     productId: prod.id, description: prod.name, unit: prod.unit, unitPrice: prod.unitPrice, vatRate: prod.vatRate, fodec: prod.fodec, quantity, discountPct,
   });
@@ -119,6 +180,38 @@ export async function seed(db: DB) {
   await validateDocument(db, ctx, fromQuote.id);
   await createDocument(db, ctx, { type: "quote", customerId: c.jasmin.id, issueDate: "2026-12-10", lines: [line(p.training, 2)] });
 
+  // Devis → bons de livraison → facture regroupée
+  const q3 = await createDocument(db, ctx, { type: "quote", customerId: c.djerba.id, issueDate: "2026-11-02", lines: [line(p.laptop, 3), line(p.scanner, 6)], notes: "Équipement des réceptions" });
+  await validateDocument(db, ctx, q3.id);
+  await setQuoteStatus(db, ctx, q3.id, "accepted");
+  const bl1 = await convertQuote(db, ctx, q3.id, "delivery", "2026-11-05");
+  await validateDocument(db, ctx, bl1.id);
+  const bl2 = await createDocument(db, ctx, { type: "delivery", customerId: c.djerba.id, issueDate: "2026-11-12", lines: [line(p.scanner, 4)] });
+  await validateDocument(db, ctx, bl2.id);
+  const blInv = await invoiceDeliveries(db, ctx, [bl1.id, bl2.id], "2026-11-15");
+  await validateDocument(db, ctx, blInv.id);
+  await addPayment(db, ctx, { documentId: blInv.id, date: "2026-11-30", amount: 5000, method: "check", bank: "BIAT", reference: "CHQ-771205", dueDate: "2026-12-30" });
+  const bl3 = await createDocument(db, ctx, { type: "delivery", customerId: c.atlas.id, issueDate: "2026-12-08", lines: [line(p.laptop, 2)] });
+  await validateDocument(db, ctx, bl3.id);
+
+  // Bon de sortie (échantillon) et note d'honoraires
+  const bs = await createDocument(db, ctx, { type: "exit", issueDate: "2026-09-18", lines: [line(p.book, 5)], notes: "Exemplaires offerts — salon ERP Tunis" });
+  await validateDocument(db, ctx, bs.id);
+  const nh = await createDocument(db, ctx, {
+    type: "fee_note", customerId: c.office.id, issueDate: "2026-10-20",
+    lines: [{ description: "Mission d'assistance à maîtrise d'ouvrage — schéma directeur SI", unit: "J", quantity: 6, unitPrice: 900, vatRate: 19 }],
+  });
+  await validateDocument(db, ctx, nh.id);
+  await addPayment(db, ctx, { documentId: nh.id, date: "2026-11-25", amount: nh.netToPay, method: "transfer", bank: "STB", reference: "VIR-TRESOR-2026-118" });
+
+  // Inventaire de fin de semestre avec écart
+  const inv = await createInventory(db, ctx, "2026-06-30", "Inventaire semestriel");
+  const { lines: invLines } = await getInventory(db, ctx, inv.id);
+  const counts: Record<string, number> = {};
+  for (const l of invLines) counts[l.line.id] = l.reference === p.scanner.reference ? l.line.expectedQty - 1 : l.line.expectedQty;
+  await setInventoryCounts(db, ctx, inv.id, counts);
+  await validateInventory(db, ctx, inv.id);
+
   // Salariés
   const fam = (headOfFamily: boolean, children = 0) => ({ headOfFamily, children });
   const e = {
@@ -134,21 +227,87 @@ export async function seed(db: DB) {
     sami: await createEmployee(db, ctx, { firstName: "Sami", lastName: "Mansour", position: "Assistant administratif", department: "Admin", hireDate: "2026-02-01", contractType: "CDD", baseSalary: 1100, cin: "11678901", costRate: 8, billRate: 0, ...fam(false) }),
   };
 
-  // Paies janvier → novembre validées/payées, décembre en brouillon
-  for (let m = 1; m <= 12; m++) {
+  // Rubriques de paie (primes, indemnités, avantages en nature)
+  await createRubric(db, ctx, { code: "PR001", label: "Prime de transport", kind: "prime", cnss: true, taxable: true, defaultAmount: 90 });
+  await createRubric(db, ctx, { code: "PR002", label: "Prime de présence", kind: "prime", cnss: true, taxable: true, defaultAmount: 60 });
+  await createRubric(db, ctx, { code: "PR003", label: "Prime de responsabilité", kind: "prime", cnss: true, taxable: true, defaultAmount: 600 });
+  await createRubric(db, ctx, { code: "IN001", label: "Indemnité de panier", kind: "indemnite", cnss: false, taxable: false, defaultAmount: 66 });
+  await createRubric(db, ctx, { code: "IN002", label: "Indemnité de représentation", kind: "indemnite", cnss: false, taxable: false, defaultAmount: 150 });
+  await createRubric(db, ctx, { code: "AN001", label: "Voiture de fonction", kind: "avantage", cnss: true, taxable: true, defaultAmount: 250 });
+  await createRubric(db, ctx, { code: "AN002", label: "Téléphone portable", kind: "avantage", cnss: true, taxable: true, defaultAmount: 40 });
+  // La directrice de projets bénéficie d'une voiture de fonction (avantage en nature)
+  const { updateEmployee, getEmployee } = await import("../src/server/payroll");
+  const salmaFull = await getEmployee(db, ctx, e.salma.id);
+  await updateEmployee(db, ctx, e.salma.id, { ...salmaFull.employee, address: "12 rue de Marseille, Tunis", maritalStatus: 2 }, [
+    ...salmaFull.items.map((i) => ({ label: i.label, amount: i.amount, cnss: i.cnss, taxable: i.taxable })),
+    { label: "Voiture de fonction", amount: 250, cnss: true, taxable: true, inKind: true },
+  ]);
+  for (const [emp, addr, ms] of [[e.karim, "Cité El Ghazala, Ariana", 2], [e.ons, "Menzah 6, Ariana", 1], [e.youssef, "Ben Arous", 2], [e.amira, "La Marsa", 2], [e.sami, "Bardo", 1]] as const) {
+    const full = await getEmployee(db, ctx, emp.id);
+    await updateEmployee(db, ctx, emp.id, { ...full.employee, address: addr, maritalStatus: ms, leaveInitialBalance: 6, endDate: emp.id === e.sami.id ? "2027-01-31" : null });
+  }
+
+  // Congés : annuel, maladie, sans solde (→ absence sur la paie de décembre), demande en attente
+  const leave = async (employeeId: string, kind: "annual" | "sick" | "unpaid", startDate: string, endDate: string, status: "approved" | "rejected" | null, reason?: string) => {
+    const l = await requestLeave(db, ctx, { employeeId, kind, startDate, endDate, reason });
+    if (status) await setLeaveStatus(db, ctx, l.id, status);
+  };
+  await leave(e.karim.id, "annual", "2026-08-03", "2026-08-14", "approved", "Congé d'été");
+  await leave(e.salma.id, "annual", "2026-07-20", "2026-07-31", "approved");
+  await leave(e.amira.id, "sick", "2026-04-06", "2026-04-08", "approved", "Certificat médical");
+  await leave(e.ons.id, "unpaid", "2026-12-14", "2026-12-15", "approved", "Convenance personnelle");
+  await leave(e.youssef.id, "annual", "2026-12-28", "2026-12-31", null, "Fin d'année");
+  await leave(e.sami.id, "annual", "2026-12-21", "2026-12-24", null);
+
+  // Paies janvier → octobre validées et payées (novembre/décembre après les projets : synchro)
+  for (let m = 1; m <= 10; m++) {
     const run = await createPayrollRun(db, ctx, 2026, m);
-    if (m === 6 || m === 12) {
+    if (m === 6) {
       const { slips } = await getPayrollRun(db, ctx, run.id);
       const k = slips.find((s) => s.firstName === "Karim");
-      if (k) await updatePayslipVariables(db, ctx, k.slip.id, { overtimeHours: 10, extraItems: [{ label: m === 12 ? "Prime de fin d'année" : "Prime de rendement", amount: 500, cnss: true, taxable: true }] });
+      if (k) await updatePayslipVariables(db, ctx, k.slip.id, { overtimeHours: 10, extraItems: [{ label: "Prime de rendement", amount: 500, cnss: true, taxable: true }] });
       const o = slips.find((s) => s.firstName === "Ons");
-      if (o && m === 6) await updatePayslipVariables(db, ctx, o.slip.id, { absenceDays: 1, advance: 300 });
+      if (o) await updatePayslipVariables(db, ctx, o.slip.id, { absenceDays: 1, advance: 300 });
     }
-    if (m <= 11) {
-      await setPayrollRunStatus(db, ctx, run.id, "validated");
-      await setPayrollRunStatus(db, ctx, run.id, "paid");
-    }
+    await setPayrollRunStatus(db, ctx, run.id, "validated");
+    await setPayrollRunStatus(db, ctx, run.id, "paid");
   }
+
+  // Project Operations : rôles, compétences, listes de prix, catégories de dépenses
+  const role = {
+    pm: await createRole(db, ctx, { name: "Chef de projet", description: "Pilotage, comités, budget" }),
+    senior: await createRole(db, ctx, { name: "Consultant fonctionnel senior" }),
+    consultant: await createRole(db, ctx, { name: "Consultant fonctionnel" }),
+    dev: await createRole(db, ctx, { name: "Développeur AL / Power Platform" }),
+  };
+  const skill = {
+    bcFin: await createSkill(db, ctx, { name: "Business Central — Finance", category: "Fonctionnel" }),
+    bcSupply: await createSkill(db, ctx, { name: "Business Central — Achats / Stocks", category: "Fonctionnel" }),
+    al: await createSkill(db, ctx, { name: "Développement AL", category: "Technique" }),
+    pp: await createSkill(db, ctx, { name: "Power Platform / Dataverse", category: "Technique" }),
+    ttn: await createSkill(db, ctx, { name: "Facture électronique TTN", category: "Métier" }),
+  };
+  const costList = await createPriceList(db, ctx, { name: "Coûts standard 2026", kind: "cost", isDefault: true });
+  const salesList = await createPriceList(db, ctx, { name: "Tarifs de vente 2026", kind: "sales", isDefault: true, validFrom: "2026-01-01", validTo: "2026-12-31" });
+  for (const [r, cost, price] of [[role.pm, 38, 130], [role.senior, 27, 100], [role.consultant, 17, 75], [role.dev, 20, 80]] as const) {
+    await setPriceLine(db, ctx, costList.id, { roleId: r.id, price: cost });
+    await setPriceLine(db, ctx, salesList.id, { roleId: r.id, price });
+  }
+  const expCat = {
+    travel: await createExpenseCategory(db, ctx, { name: "Déplacements", budgetCategory: "expense", defaultMarkupPct: 0 }),
+    hotel: await createExpenseCategory(db, ctx, { name: "Hébergement", budgetCategory: "expense", defaultMarkupPct: 0 }),
+    sub: await createExpenseCategory(db, ctx, { name: "Sous-traitance", budgetCategory: "subcontract", defaultMarkupPct: 20 }),
+    hw: await createExpenseCategory(db, ctx, { name: "Matériel et certificats", budgetCategory: "material", defaultMarkupPct: 10 }),
+  };
+  await setPriceLine(db, ctx, salesList.id, { expenseCategoryId: expCat.sub.id, price: 0, markupPct: 20 });
+  await setEmployeeRole(db, ctx, e.salma.id, role.pm.id, 8);
+  await setEmployeeRole(db, ctx, e.karim.id, role.senior.id, 8);
+  await setEmployeeRole(db, ctx, e.ons.id, role.consultant.id, 8);
+  await setEmployeeRole(db, ctx, e.youssef.id, role.dev.id, 8);
+  for (const [emp, sk, lvl] of [
+    [e.salma, skill.bcFin, 5], [e.salma, skill.ttn, 4], [e.karim, skill.bcFin, 5], [e.karim, skill.bcSupply, 4],
+    [e.ons, skill.pp, 4], [e.ons, skill.ttn, 3], [e.youssef, skill.al, 4], [e.youssef, skill.pp, 3],
+  ] as const) await setEmployeeSkill(db, ctx, emp.id, sk.id, lvl);
 
   // Projet 1 : régie
   const p1 = await createProject(db, ctx, { name: "Déploiement Business Central — Jasmin Retail", customerId: c.jasmin.id, billingMethod: "time_materials", startDate: "2026-09-01", endDate: "2027-02-28", description: "Finance, achats, ventes, stocks et connecteur Shopify" });
@@ -159,9 +318,9 @@ export async function seed(db: DB) {
   await addBudgetLine(db, ctx, p1.id, { category: "labor", description: "Main-d'œuvre consultants", plannedCost: 32000, plannedRevenue: 85000 });
   await addBudgetLine(db, ctx, p1.id, { category: "expense", description: "Déplacements Sousse", plannedCost: 2500, plannedRevenue: 2750 });
   await addBudgetLine(db, ctx, p1.id, { category: "subcontract", description: "Connecteur e-facture TTN", plannedCost: 3000, plannedRevenue: 4500 });
-  await addMember(db, ctx, p1.id, { employeeId: e.salma.id, role: "Directrice de projet" });
-  await addMember(db, ctx, p1.id, { employeeId: e.karim.id, role: "Consultant BC senior" });
-  await addMember(db, ctx, p1.id, { employeeId: e.youssef.id, role: "Développeur AL" });
+  await addMember(db, ctx, p1.id, { employeeId: e.salma.id, roleId: role.pm.id });
+  await addMember(db, ctx, p1.id, { employeeId: e.karim.id, roleId: role.senior.id });
+  await addMember(db, ctx, p1.id, { employeeId: e.youssef.id, roleId: role.dev.id });
   await setProjectStatus(db, ctx, p1.id, "active");
 
   const approve: string[] = [];
@@ -183,11 +342,12 @@ export async function seed(db: DB) {
   }
   await submitTime(db, ctx, [...approve, ...submitOnly]);
   await approveTime(db, ctx, approve);
-  const ex1 = await logExpense(db, ctx, { projectId: p1.id, employeeId: e.karim.id, date: "2026-09-10", category: "expense", description: "Déplacements Tunis–Sousse (septembre)", amount: 420, markupPct: 0 });
-  const ex2 = await logExpense(db, ctx, { projectId: p1.id, date: "2026-11-05", category: "subcontract", description: "Sous-traitance connecteur TTN (acompte)", amount: 1500, markupPct: 20 });
-  const ex3 = await logExpense(db, ctx, { projectId: p1.id, employeeId: e.youssef.id, date: "2026-12-09", category: "expense", description: "Hôtel Sousse — recette", amount: 260 });
-  await submitExpenses(db, ctx, [ex1.id, ex2.id, ex3.id]);
-  await approveExpenses(db, ctx, [ex1.id, ex2.id]);
+  const ex1 = await logExpense(db, ctx, { projectId: p1.id, employeeId: e.karim.id, date: "2026-09-10", categoryId: expCat.travel.id, description: "Déplacements Tunis–Sousse (septembre)", amount: 420, reimbursable: true });
+  const ex2 = await logExpense(db, ctx, { projectId: p1.id, date: "2026-11-05", categoryId: expCat.sub.id, description: "Sous-traitance connecteur TTN (acompte)", amount: 1500 });
+  const ex3 = await logExpense(db, ctx, { projectId: p1.id, employeeId: e.youssef.id, date: "2026-12-09", categoryId: expCat.hotel.id, description: "Hôtel Sousse — recette", amount: 260, reimbursable: true });
+  const ex4 = await logExpense(db, ctx, { projectId: p1.id, employeeId: e.karim.id, date: "2026-12-10", categoryId: expCat.travel.id, description: "Péage et carburant — atelier stocks", amount: 95, reimbursable: true });
+  await submitExpenses(db, ctx, [ex1.id, ex2.id, ex3.id, ex4.id]);
+  await approveExpenses(db, ctx, [ex1.id, ex2.id, ex3.id]);
   await updateTaskProgress(db, ctx, t1.id, 100);
   await updateTaskProgress(db, ctx, t2.id, 85);
   await updateTaskProgress(db, ctx, t3.id, 40);
@@ -203,8 +363,8 @@ export async function seed(db: DB) {
   const a3 = await addTask(db, ctx, p2.id, { name: "Recette et mise en production", plannedHours: 80 });
   await addBudgetLine(db, ctx, p2.id, { category: "labor", description: "Main-d'œuvre", plannedCost: 8500, plannedRevenue: 36000 });
   await addBudgetLine(db, ctx, p2.id, { category: "material", description: "Certificat de signature électronique", plannedCost: 600, plannedRevenue: 0 });
-  await addMember(db, ctx, p2.id, { employeeId: e.ons.id, role: "Consultante fonctionnelle" });
-  await addMember(db, ctx, p2.id, { employeeId: e.youssef.id, role: "Développeur" });
+  await addMember(db, ctx, p2.id, { employeeId: e.ons.id, roleId: role.consultant.id });
+  await addMember(db, ctx, p2.id, { employeeId: e.youssef.id, roleId: role.dev.id });
   const m1 = await addMilestone(db, ctx, p2.id, { name: "Spécifications validées (30 %)", amount: 10800, dueDate: "2026-08-15" });
   const m2 = await addMilestone(db, ctx, p2.id, { name: "Connecteur livré (50 %)", amount: 18000, dueDate: "2026-11-30" });
   await addMilestone(db, ctx, p2.id, { name: "Mise en production (20 %)", amount: 7200, dueDate: "2026-12-31" });
@@ -216,7 +376,7 @@ export async function seed(db: DB) {
   }
   await submitTime(db, ctx, ids2);
   await approveTime(db, ctx, ids2);
-  const mat = await logExpense(db, ctx, { projectId: p2.id, date: "2026-08-01", category: "material", description: "Certificat de signature électronique (TunTrust)", amount: 600, billable: false });
+  const mat = await logExpense(db, ctx, { projectId: p2.id, date: "2026-08-01", categoryId: expCat.hw.id, description: "Certificat de signature électronique (TunTrust)", amount: 600, billable: false });
   await submitExpenses(db, ctx, [mat.id]);
   await approveExpenses(db, ctx, [mat.id]);
   await updateTaskProgress(db, ctx, a1.id, 100);
@@ -242,7 +402,77 @@ export async function seed(db: DB) {
   await setProjectStatus(db, ctx, p3.id, "completed");
   await setProjectStatus(db, ctx, p3.id, "closed");
 
-  console.log(`✔ Démo créée : ${invoices.length + 2} factures, 6 salariés, 12 paies, 3 projets`);
+  // Réservations de ressources (planning / occupation)
+  await createBooking(db, ctx, { projectId: p1.id, employeeId: e.karim.id, startDate: "2026-09-01", endDate: "2027-02-26", hoursPerDay: 6 });
+  await createBooking(db, ctx, { projectId: p1.id, employeeId: e.youssef.id, startDate: "2026-10-15", endDate: "2027-01-15", hoursPerDay: 7 });
+  await createBooking(db, ctx, { projectId: p1.id, employeeId: e.salma.id, startDate: "2026-09-01", endDate: "2027-02-26", hoursPerDay: 1, status: "soft" });
+  await createBooking(db, ctx, { projectId: p2.id, employeeId: e.ons.id, startDate: "2026-07-01", endDate: "2026-12-31", hoursPerDay: 4 });
+
+  // Cycle commercial Project Operations : opportunités → devis projet → contrat → projets
+  const o1 = await createOpportunity(db, ctx, { name: "ERP Business Central — lot 2 (production)", customerId: c.atlas.id, estimatedValue: 120000, expectedClose: "2027-03-31", notes: "Extension au site de Sfax" });
+  const o2 = await createOpportunity(db, ctx, { name: "CRM Dynamics 365 Sales", customerId: c.djerba.id, estimatedValue: 65000, expectedClose: "2027-02-15" });
+  await setOpportunityStage(db, ctx, o2.id, "develop");
+  const o3 = await createOpportunity(db, ctx, { name: "Refonte paie & RH", customerId: c.office.id, estimatedValue: 48000, expectedClose: "2027-01-31", notes: "Appel d'offres restreint" });
+  const o4 = await createOpportunity(db, ctx, { name: "Connecteur Shopify ↔ Business Central", customerId: c.jasmin.id, estimatedValue: 42000, expectedClose: "2026-11-30" });
+  const o5 = await createOpportunity(db, ctx, { name: "Audit SI export", customerId: c.export.id, estimatedValue: 15000, expectedClose: "2026-10-31" });
+  await setOpportunityStage(db, ctx, o5.id, "lost");
+  void o1;
+
+  // Devis projet actif (en attente de signature)
+  const pq1 = await createProjectQuote(db, ctx, { name: "Refonte paie & RH — Office régional", customerId: c.office.id, opportunityId: o3.id, validUntil: "2027-01-15" });
+  const pq1l = await addQuoteLine(db, ctx, pq1.id, { name: "Paramétrage paie et déclarations", billingMethod: "fixed_price", fixedAmount: 32000, startDate: "2027-02-01", endDate: "2027-05-31" });
+  await addEstimate(db, ctx, pq1l.id, { roleId: role.consultant.id, hours: 220 });
+  await addEstimate(db, ctx, pq1l.id, { roleId: role.pm.id, hours: 40 });
+  const pq1l2 = await addQuoteLine(db, ctx, pq1.id, { name: "Reprise des données et formation", billingMethod: "time_materials", startDate: "2027-05-01", endDate: "2027-06-30" });
+  await addEstimate(db, ctx, pq1l2.id, { roleId: role.consultant.id, hours: 80 });
+  await activateQuote(db, ctx, pq1.id);
+
+  // Devis projet gagné → contrat + 2 projets (régie + forfait), budgets, jalons et demandes de ressources
+  const pq2 = await createProjectQuote(db, ctx, { name: "Connecteur Shopify — Jasmin Retail", customerId: c.jasmin.id, opportunityId: o4.id, validUntil: "2026-12-31" });
+  const l1 = await addQuoteLine(db, ctx, pq2.id, { name: "Paramétrage et développement du connecteur", billingMethod: "time_materials", startDate: "2026-12-07", endDate: "2027-02-26" });
+  await addEstimate(db, ctx, l1.id, { roleId: role.consultant.id, hours: 160 });
+  await addEstimate(db, ctx, l1.id, { roleId: role.dev.id, hours: 120 });
+  await addEstimate(db, ctx, l1.id, { roleId: role.pm.id, hours: 24 });
+  const l2 = await addQuoteLine(db, ctx, pq2.id, { name: "Formation et démarrage", billingMethod: "fixed_price", fixedAmount: 9000, startDate: "2027-02-15", endDate: "2027-03-15" });
+  await addEstimate(db, ctx, l2.id, { roleId: role.senior.id, hours: 40 });
+  await activateQuote(db, ctx, pq2.id);
+  const won = await winQuote(db, ctx, pq2.id, "2026-12-01");
+  const openRequests = await listResourceRequests(db, ctx, "open");
+  const consultantReq = openRequests.find((r) => r.r.roleId === role.consultant.id && won.projectIds.includes(r.r.projectId));
+  if (consultantReq) await bookResource(db, ctx, consultantReq.r.id, e.ons.id);
+  // Acompte du forfait facturé à la signature
+  const { listProjects: lp, getProject: gp } = await import("../src/server/projects");
+  for (const pid of won.projectIds) {
+    const d = await gp(db, ctx, pid);
+    const acompte = d.milestones.find((m) => m.name.startsWith("Acompte"));
+    if (acompte) {
+      await setMilestoneReady(db, ctx, acompte.id, "2026-12-01");
+      const mi = await invoiceMilestone(db, ctx, acompte.id, "2026-12-02");
+      await validateDocument(db, ctx, mi.id);
+    }
+  }
+  void lp;
+  await createResourceRequest(db, ctx, { projectId: p1.id, roleId: role.dev.id, skillId: skill.al.id, hours: 80, startDate: "2027-01-04", endDate: "2027-01-29" });
+
+  // Paie de novembre : validée → coûts horaires réels et ajustements de coût envoyés aux projets ; remboursement de frais
+  const nov = await createPayrollRun(db, ctx, 2026, 11);
+  await setPayrollRunStatus(db, ctx, nov.id, "validated");
+  await setPayrollRunStatus(db, ctx, nov.id, "paid");
+  // Paie de décembre en brouillon : congé sans solde et notes de frais repris automatiquement
+  const dec = await createPayrollRun(db, ctx, 2026, 12);
+  const { slips: decSlips } = await getPayrollRun(db, ctx, dec.id);
+  const kd = decSlips.find((x) => x.firstName === "Karim");
+  if (kd) {
+    const v = (kd.slip.inputs as { variables?: Record<string, unknown> }).variables ?? {};
+    await updatePayslipVariables(db, ctx, kd.slip.id, { ...v, overtimeHours: 8, extraItems: [{ label: "Prime de fin d'année", amount: 500, cnss: true, taxable: true }] });
+  }
+
+  // Proposition de facture (brouillon) sur la régie : temps et frais approuvés de novembre
+  const { createInvoiceProposal } = await import("../src/server/projects");
+  await createInvoiceProposal(db, ctx, p1.id, "2026-11-30");
+
+  await db.insert(appSettings).values({ key: VERSION_KEY, value: String(SEED_VERSION) }).onConflictDoUpdate({ target: appSettings.key, set: { value: String(SEED_VERSION) } });
+  console.log(`✔ Démo v${SEED_VERSION} créée : facturation (ventes, achats, stock), paie (12 mois, congés, CNSS, DGI), projets (pipeline, contrats, ressources, réels)`);
   console.log("  Connexion : demo@mizan.tn / Demo2026!  (chef de projet : manager@mizan.tn)");
 }
 

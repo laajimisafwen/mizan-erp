@@ -114,6 +114,13 @@ export type OrgSettingsInput = Partial<
     | "invoicePrefix"
     | "quotePrefix"
     | "creditNotePrefix"
+    | "deliveryPrefix"
+    | "exitPrefix"
+    | "feeNotePrefix"
+    | "receiptPrefix"
+    | "postalCode"
+    | "activity"
+    | "subscription"
     | "payrollSettings"
   >
 >;
@@ -124,4 +131,31 @@ export async function updateOrganization(db: DB, ctx: Ctx, input: OrgSettingsInp
   const [org] = await db.update(organizations).set(input).where(eq(organizations.id, ctx.orgId)).returning();
   await audit(db, ctx, "update", "organization", org.id);
   return org;
+}
+
+/* ───────────── Abonnement & applications ───────────── */
+
+export const DEFAULT_SUBSCRIPTION = { plan: "Gratuit", docQuota: 1000, employeeQuota: 50, projectQuota: 20 };
+
+export function subscriptionOf(org: typeof organizations.$inferSelect) {
+  return {
+    ...DEFAULT_SUBSCRIPTION,
+    startedAt: org.createdAt.toISOString().slice(0, 10),
+    ...(org.subscription ?? {}),
+  };
+}
+
+export function modulesOf(org: typeof organizations.$inferSelect) {
+  return { facture: true, paie: true, projets: true, ...(org.modules ?? {}) };
+}
+
+/** Active / désactive une application pour la société (offre gratuite, sans paiement). */
+export async function setModule(db: DB, ctx: Ctx, module: "facture" | "paie" | "projets", enabled: boolean) {
+  assertCan(ctx, "settings");
+  const org = await getOrganization(db, ctx);
+  const modules = { ...modulesOf(org), [module]: enabled };
+  if (!modules.facture && !modules.paie && !modules.projets) throw new AppError("Au moins une application doit rester active");
+  await db.update(organizations).set({ modules }).where(eq(organizations.id, ctx.orgId));
+  await audit(db, ctx, enabled ? "enable_module" : "disable_module", "organization", ctx.orgId, { module });
+  return modules;
 }

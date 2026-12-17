@@ -45,6 +45,8 @@ export interface ProjectFinancialInput {
   expenses: ExpenseActual[];
   tasks: TaskProgress[];
   invoicedHT: number; // facturé HT sur le projet
+  /** Ajustement du coût standard au coût réel (synchronisation de la paie) */
+  extraCost?: number;
   startDate?: string | null;
   endDate?: string | null;
   asOf?: Date;
@@ -112,7 +114,7 @@ export function computeProjectFinancials(input: ProjectFinancialInput): ProjectF
 
   const actualLaborCost = round3(times.reduce((a, t) => a + t.hours * t.costRate, 0));
   const actualExpenseCost = round3(expenses.reduce((a, e) => a + e.amount, 0));
-  const actualCost = round3(actualLaborCost + actualExpenseCost);
+  const actualCost = round3(actualLaborCost + actualExpenseCost + (input.extraCost ?? 0));
 
   const approvedHours = round2(times.reduce((a, t) => a + t.hours, 0));
   const billableHours = round2(times.filter((t) => t.billable).reduce((a, t) => a + t.hours, 0));
@@ -126,7 +128,7 @@ export function computeProjectFinancials(input: ProjectFinancialInput): ProjectF
       const planned = round3(input.budget.filter((b) => b.category === c).reduce((a, b) => a + b.plannedCost, 0));
       const actual =
         c === "labor"
-          ? actualLaborCost
+          ? round3(actualLaborCost + (input.extraCost ?? 0))
           : round3(expenses.filter((e) => e.category === c).reduce((a, e) => a + e.amount, 0));
       return [c, { planned, actual, variance: round3(planned - actual) }];
     }),
@@ -154,7 +156,8 @@ export function computeProjectFinancials(input: ProjectFinancialInput): ProjectF
   const earnedValue = round3(budgetCost * (progressPct / 100));
   const plannedValue = round3(budgetCost * (plannedProgressPct / 100));
   const cpi = actualCost > 0 ? round2(earnedValue / actualCost) : null;
-  const spi = plannedValue > 0 ? round2(earnedValue / plannedValue) : null;
+  // Sans planning de tâches, l'avancement n'est pas mesurable : pas d'indice de délai.
+  const spi = plannedValue > 0 && input.tasks.length > 0 ? round2(earnedValue / plannedValue) : null;
   const estimateAtCompletion = cpi && cpi > 0 ? round3(budgetCost / cpi) : budgetCost;
 
   let health: ProjectFinancials["health"] = "on_track";
